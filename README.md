@@ -61,3 +61,7 @@ Your catalog and generated site live in `data/`, which is git-ignored.
 ## Acknowledgements
 
 The rekordbox `export.pdb` format is documented by [Deep Symmetry's crate-digger](https://github.com/Deep-Symmetry/crate-digger).
+
+## License
+
+[MIT](LICENSE) © 2026 Umberto Emonds
