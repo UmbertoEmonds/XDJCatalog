@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>XDJ Catalogue</title>
+<style>
+  :root { --bg:#111418; --panel:#1a1f25; --line:#2a313a; --text:#e8ecf1; --muted:#8a94a3; --accent:#4fd1ff;
+          --ok:#3ddc84; --warn:#ffb84d; --err:#ff6b6b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; }
+  main { padding: 18px 22px 40px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 22px 0 8px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 0; }
+  .muted { color: var(--muted); }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .err { color: var(--err); }
+  button, input, select { font: inherit; color: var(--text); background: #232a32; border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 10px; }
+  button { cursor: pointer; } button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #000; border-color: var(--accent); }
+  a { color: var(--accent); cursor: pointer; text-decoration: none; }
+  .code { font: 700 16px ui-monospace, Menlo, monospace; color: var(--accent); width: 72px; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 8px; }
+  .bar > div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+  #busy { min-height: 20px; }
+  .editor { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; display: none; }
+  .editor.open { display: block; }
+  .editor input.t { width: 100%; margin: 2px 0; }
+  .grid { display: grid; grid-template-columns: 34px 1fr 1fr; gap: 4px 8px; align-items: center; }
+  #log { font-size: 12px; max-height: 180px; overflow: auto; }
+  #log div { padding: 2px 0; border-bottom: 1px solid var(--line); }
+  .pill { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>XDJ Catalogue</h1>
+  <div class="muted">Branche une clé rekordbox ou insère un CD : tout se fait automatiquement.</div>
+  <div class="card" style="margin-top:12px">
+    <div id="busy" class="muted">En attente…</div>
+    <div class="bar"><div id="prog"></div></div>
+  </div>
+
+  <h2>Page mobile</h2>
+  <div class="card" id="pub"></div>
+
+  <h2>Rekordbox</h2>
+  <div class="card" id="rb"></div>
+
+  <h2>Clés USB</h2>
+  <div id="usb"></div>
+
+  <h2>CD</h2>
+  <div id="cds"></div>
+
+  <h2>Journal</h2>
+  <div class="card" id="log"></div>
+</main>
+<script>
+var ST = null, open = {};
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+function api() { return window.pywebview.api; }
+function ago(iso) { return iso ? new Date(iso).toLocaleString('fr-FR', {dateStyle:'short', timeStyle:'short'}) : '—'; }
+
+function logLine(msg, cls) {
+  if (!msg) return;
+  var d = document.createElement('div');
+  d.className = cls || '';
+  d.textContent = new Date().toLocaleTimeString('fr-FR') + '  ' + msg;
+  var l = document.getElementById('log');
+  l.insertBefore(d, l.firstChild);
+  while (l.children.length > 60) l.removeChild(l.lastChild);
+}
+
+window.onEvent = function (ev) {
+  if (ev.type === 'busy') {
+    document.getElementById('busy').textContent = ev.message;
+    var p = ev.progress;
+    document.getElementById('prog').style.width = p ? (100 * p[0] / p[1]) + '%' : '0';
+    return;
+  }
+  if (ev.type === 'idle') { document.getElementById('busy').textContent = 'En attente…'; document.getElementById('prog').style.width = '0'; }
+  else logLine(ev.message, /error/.test(ev.type) ? 'err' : (ev.type === 'published' || /done/.test(ev.type) ? 'ok' : ''));
+  if (ev.warn && ev.warn.length) logLine('⚠ plus de 99 morceaux : ' + ev.warn.join(', ') + " (l'écran du XDJ n'affiche que 2 chiffres)", 'warn');
+  refresh();
+};
+
+function renderPub(s) {
+  var st = s.state, h = '';
+  if (!st.has_token) {
+    h += '<div>Pour consulter la page partout (et hors ligne), crée un compte gratuit sur <a onclick="api().open_url(\'https://app.netlify.com/signup\')">netlify.com</a>, '
+      + 'puis <a onclick="api().open_url(\'https://app.netlify.com/user/applications#personal-access-tokens\')">un jeton d\'accès personnel</a> et colle-le ici :</div>'
+      + '<div class="row" style="margin-top:8px"><input id="tok" class="grow" type="password" placeholder="Jeton Netlify">'
+      + '<button class="primary" onclick="saveToken()">Enregistrer</button></div>';
+  } else if (st.site_url) {
+    h += '<div class="row"><div class="grow"><a onclick="api().open_url(\'' + esc(st.site_url) + '\')">' + esc(st.site_url) + '</a>'
+      + '<div class="muted">Publiée le ' + ago(st.published_at) + ' · ouvre-la sur le téléphone puis « Ajouter à l\'écran d\'accueil »</div></div>'
+      + '<button onclick="api().publish_now()">Publier maintenant</button></div>';
+  } else {
+    h += '<div class="row"><div class="grow muted">Jeton enregistré · première publication en attente</div><button onclick="api().publish_now()">Publier maintenant</button></div>';
+  }
+  if (st.publish_error) h += '<div class="err" style="margin-top:6px">' + esc(st.publish_error) + '</div>';
+  if (s.local_url) h += '<div class="muted" style="margin-top:6px">À la maison (même wifi, sans hors ligne) : <a onclick="api().open_url(\'' + esc(s.local_url) + '\')">' + esc(s.local_url) + '</a></div>';
+  document.getElementById('pub').innerHTML = h;
+}
+
+function renderRb(s) {
+  var pending = s.cds.reduce(function (a, c) { return a + c.pending; }, 0);
+  document.getElementById('rb').innerHTML = '<div class="row"><div class="grow">'
+    + (pending ? '<span class="warn">' + pending + ' piste(s) rippée(s) pas encore analysée(s) par rekordbox</span><div class="muted">Glisse le dossier '
+      + esc(s.rips_dir) + ' dans rekordbox : les valeurs ≈ seront remplacées automatiquement.</div>'
+      : '<span class="ok">Toutes les pistes rippées ont leurs valeurs rekordbox.</span>')
+    + '</div><button onclick="api().open_rips()">Ouvrir le dossier</button><button onclick="api().sync_rekordbox()">Relire rekordbox</button></div>';
+}
+
+function renderUsb(s) {
+  document.getElementById('usb').innerHTML = s.usb.length ? s.usb.map(function (u) {
+    return '<div class="card row"><div class="grow"><b>🔑 ' + esc(u.name) + '</b> <span class="muted">· ' + u.tracks + ' morceaux · '
+      + u.playlists + ' playlist(s) · lue le ' + ago(u.read_at) + '</span>'
+      + (u.over99.length ? '<div class="warn">⚠ plus de 99 morceaux : ' + esc(u.over99.join(', ')) + '</div>' : '') + '</div>'
+      + '<button onclick="removeItem(\'usb\',\'' + esc(u.uuid) + '\',\'' + esc(u.name) + '\')">Retirer</button></div>';
+  }).join('') : '<div class="card muted">Aucune clé lue pour l\'instant.</div>';
+}
+
+function renderCds(s) {
+  document.getElementById('cds').innerHTML = s.cds.length ? s.cds.map(function (c) {
+    var status = c.status === 'done' ? '' : ' <span class="pill">' + esc(c.status) + '</span>';
+    var ed = '<div class="editor' + (open[c.id] ? ' open' : '') + '" id="ed-' + esc(c.id) + '">'
+      + '<div class="row"><label>Numéro <input id="num-' + esc(c.id) + '" type="number" value="' + c.number + '" style="width:80px"' + (c.locked ? ' disabled title="Figé : CD connu de rekordbox"' : '') + '></label>'
+      + (c.locked ? '' : '<button onclick="renumber(\'' + esc(c.id) + '\')">Renuméroter</button>')
+      + (c.releases.length > 1 ? '<select id="rel-' + esc(c.id) + '">' + c.releases.map(function (r, i) { return '<option value="' + i + '">' + esc(r) + '</option>'; }).join('') + '</select>'
+        + '<button onclick="chooseRel(\'' + esc(c.id) + '\')">Choisir ce pressage</button>' : '') + '</div>'
+      + '<div class="row" style="margin-top:8px"><input id="ar-' + esc(c.id) + '" class="grow" placeholder="Artiste" value="' + esc(c.artist) + '">'
+      + '<input id="al-' + esc(c.id) + '" class="grow" placeholder="Album" value="' + esc(c.album) + '">'
+      + '<input id="yr-' + esc(c.id) + '" placeholder="Année" style="width:80px" value="' + esc(c.year) + '"></div>'
+      + '<div class="grid" style="margin-top:8px">' + c.tracks.map(function (t) {
+        return '<span class="muted">' + String(t.n).padStart(2, '0') + '</span><input class="t" data-n="' + t.n + '" data-f="title" value="' + esc(t.title) + '">'
+          + '<input class="t" data-n="' + t.n + '" data-f="artist" placeholder="Artiste" value="' + esc(t.artist) + '">';
+      }).join('') + '</div>'
+      + '<div class="row" style="margin-top:8px"><button class="primary" onclick="saveCd(\'' + esc(c.id) + '\')">Enregistrer</button>'
+      + '<span class="grow"></span><button onclick="removeItem(\'cd\',\'' + esc(c.id) + '\',\'' + esc(c.code) + '\')">Retirer du catalogue</button></div></div>';
+    return '<div class="card"><div class="row"><span class="code">' + esc(c.code) + '</span><div class="grow"><b>' + esc(c.album || 'Sans titre') + '</b>'
+      + status + '<div class="muted">' + esc([c.artist, c.year, c.kind === 'data' ? 'CD de données' : 'CD audio', 'source : ' + c.source].filter(Boolean).join(' · '))
+      + (c.pending ? ' · <span class="warn">' + c.pending + ' en attente de rekordbox</span>' : '') + (c.locked ? ' · 🔒' : '') + '</div></div>'
+      + '<button onclick="toggle(\'' + esc(c.id) + '\')">' + (open[c.id] ? 'Fermer' : 'Modifier') + '</button></div>' + ed + '</div>';
+  }).join('') : '<div class="card muted">Aucun CD pour l\'instant : insère-en un dans le lecteur.</div>';
+}
+
+function refresh() {
+  if (document.activeElement && document.activeElement.closest && document.activeElement.closest('.editor')) return;  // ne pas effacer une saisie
+  api().status().then(function (s) { ST = s; renderPub(s); renderRb(s); renderUsb(s); renderCds(s); });
+}
+function result(r) { if (r && !r.ok) logLine(r.error, 'err'); refresh(); }
+function toggle(id) { open[id] = !open[id]; renderCds(ST); }
+function saveToken() { api().set_token(document.getElementById('tok').value).then(result); }
+function renumber(id) { api().renumber(id, +document.getElementById('num-' + id).value).then(result); }
+function chooseRel(id) { api().choose_release(id, +document.getElementById('rel-' + id).value).then(result); }
+function removeItem(kind, id, name) { if (confirm('Retirer ' + name + ' du catalogue ? (les fichiers rippés sont conservés)')) api().remove(kind, id).then(result); }
+function saveCd(id) {
+  // N'enregistrer que ce qui a changé : un champ intact doit pouvoir suivre un autre pressage MusicBrainz
+  var c = ST.cds.filter(function (x) { return x.id === id; })[0], patch = {}, tracks = {};
+  [['artist', 'ar-'], ['album', 'al-'], ['year', 'yr-']].forEach(function (f) {
+    var v = document.getElementById(f[1] + id).value;
+    if (v !== (c[f[0]] || '')) patch[f[0]] = v;
+  });
+  document.querySelectorAll('#ed-' + CSS.escape(id) + ' input.t').forEach(function (el) {
+    var n = el.dataset.n, t = c.tracks.filter(function (x) { return String(x.n) === n; })[0];
+    if (el.value !== (t[el.dataset.f] || '')) { tracks[n] = tracks[n] || {}; tracks[n][el.dataset.f] = el.value; }
+  });
+  if (Object.keys(tracks).length) patch.tracks = tracks;
+  open[id] = false;
+  document.activeElement.blur();
+  api().edit_cd(id, patch).then(result);
+}
+window.addEventListener('pywebviewready', function () { refresh(); setInterval(refresh, 5000); });
+</script>
+</body>
+</html>

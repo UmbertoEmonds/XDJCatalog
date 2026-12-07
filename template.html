@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>XDJ Catalogue</title>
+<style>
+  :root {
+    --bg: #0d0f12; --panel: #161a1f; --line: #252b33; --text: #e8ecf1; --muted: #8a94a3;
+    --accent: #4fd1ff; --hot: #ff4d4d; --pick: #1f3b2a; --pickline: #3ddc84;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: var(--bg);
+    padding: calc(env(safe-area-inset-top) + 10px) 16px 10px; border-bottom: 1px solid var(--line); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  input, select, button { font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  input[type=search] { flex: 1 1 220px; min-width: 0; }
+  button { cursor: pointer; }
+  button.on { border-color: var(--pickline); color: var(--pickline); }
+  .tabs { display: flex; gap: 6px; overflow-x: auto; margin-top: 10px; padding-bottom: 2px; }
+  .tabs button { white-space: nowrap; padding: 6px 12px; border-radius: 999px; font-size: 14px; }
+  .tabs button.on { background: var(--accent); color: #000; border-color: var(--accent); }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 8px; }
+  main { padding: 0 16px calc(env(safe-area-inset-bottom) + 40px); }
+  h2 { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em;
+    margin: 18px 0 6px; }
+  .t { display: grid; grid-template-columns: 64px 1fr auto; gap: 12px; align-items: center;
+    padding: 10px 8px; border-bottom: 1px solid var(--line); border-radius: 8px; }
+  .t.pick { background: var(--pick); box-shadow: inset 3px 0 0 var(--pickline); }
+  .n { font: 700 30px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--accent);
+    text-align: right; font-variant-numeric: tabular-nums; }
+  .n.over { color: var(--hot); }
+  .title { font-weight: 600; overflow-wrap: anywhere; }
+  .sub { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+  .side { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bpm { font-weight: 700; }
+  .key { display: inline-block; min-width: 40px; white-space: nowrap; text-align: center; border-radius: 6px;
+    padding: 1px 6px; font-size: 13px; font-weight: 700; color: #000; margin-top: 4px; }
+  .dur { color: var(--muted); font-size: 13px; }
+  .empty { color: var(--muted); padding: 40px 0; text-align: center; }
+  @media (max-width: 480px) {
+    .t { grid-template-columns: 48px 1fr auto; gap: 10px; }
+    .n { font-size: 24px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <input id="q" type="search" placeholder="Titre, artiste, album, label…" autocomplete="off">
+    <select id="sort" aria-label="Tri">
+      <option value="pos">Ordre XDJ</option>
+      <option value="bpm">BPM</option>
+      <option value="key">Tonalité</option>
+      <option value="title">Titre</option>
+    </select>
+    <button id="compat" title="Afficher les morceaux compatibles avec la sélection">Compatibles</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <input id="bmin" type="number" inputmode="decimal" placeholder="BPM min" style="width:110px">
+    <input id="bmax" type="number" inputmode="decimal" placeholder="BPM max" style="width:110px">
+  </div>
+  <div class="tabs" id="tabs"></div>
+  <div class="meta" id="meta"></div>
+</header>
+<main id="list"></main>
+<script>
+const DATA = /*__DATA__*/null;
+const T = DATA.tracks;
+const $ = id => document.getElementById(id);
+const state = { pl: 0, q: "", sort: "pos", bmin: null, bmax: null, pick: null, compat: false };
+
+// Couleurs Camelot (roue harmonique) pour repérer d'un coup d'œil les tonalités voisines
+const CAMELOT = ["#6ee7b7","#86efac","#bef264","#fde047","#fdba74","#fca5a5",
+                 "#f9a8d4","#e879f9","#c4b5fd","#a5b4fc","#93c5fd","#67e8f9"];
+// Notation classique par position Camelot (index 0 = 1A/1B)
+const MINOR = ["A♭m","E♭m","B♭m","Fm","Cm","Gm","Dm","Am","Em","Bm","F♯m","D♭m"];
+const MAJOR = ["B","F♯","D♭","A♭","E♭","B♭","F","C","G","D","A","E"];
+const ALIASES = { "G#":"A♭","D#":"E♭","A#":"B♭","C#":"D♭","Gb":"F♯","Ab":"A♭","Eb":"E♭","Bb":"B♭","Db":"D♭","F#":"F♯" };
+function camelot(k) {
+  const m = /^(\d{1,2})([AB])$/i.exec(k || "");
+  if (m) return [+m[1], m[2].toUpperCase()];
+  // rekordbox peut aussi exporter la notation classique (« Am », « F#m », « Eb »)
+  const c = /^([A-G])([#b♯♭]?)(m|min)?$/.exec((k || "").trim());
+  if (!c) return null;
+  let root = c[1] + c[2].replace("♯", "#").replace("♭", "b");
+  root = ALIASES[root] || root;
+  const i = (c[3] ? MINOR : MAJOR).indexOf(root + (c[3] ? "m" : ""));
+  return i < 0 ? null : [i + 1, c[3] ? "A" : "B"];
+}
+const keyLabel = k => { const c = camelot(k); return c ? `${c[0]}${c[1]} · ${(c[1] === "A" ? MINOR : MAJOR)[c[0] - 1]}` : k; };
+const keyColor = k => { const c = camelot(k); return c ? CAMELOT[(c[0] - 1) % 12] : "#555"; };
+function compatible(a, b) {
+  const x = camelot(a), y = camelot(b);
+  if (!x || !y) return false;
+  if (x[0] === y[0]) return true;
+  const d = Math.abs(x[0] - y[0]);
+  return x[1] === y[1] && (d === 1 || d === 11);
+}
+
+const fmt = s => s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "";
+const norm = s => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function tabs() {
+  const names = DATA.playlists.map(p => p.path.join(" › "));
+  $("tabs").innerHTML = names.map((n, i) =>
+    `<button data-i="${i}" class="${i === state.pl ? "on" : ""}">${esc(n)} <small>(${DATA.playlists[i].tracks.length})</small></button>`
+  ).join("") + `<button data-i="-1" class="${state.pl === -1 ? "on" : ""}">Toutes les playlists</button>`;
+}
+
+function rows() {
+  const lists = state.pl === -1 ? DATA.playlists : [DATA.playlists[state.pl]];
+  const q = norm(state.q).split(/\s+/).filter(Boolean);
+  const pick = state.pick && T[state.pick];
+  const out = [];
+  for (const pl of lists) {
+    let items = pl.tracks.map(([pos, id]) => ({ pos, t: T[id], pl }));
+    items = items.filter(({ t }) => {
+      if (q.length) {
+        const hay = norm([t.title, t.artist, t.album, t.label, t.genre, t.comment].join(" "));
+        if (!q.every(w => hay.includes(w))) return false;
+      }
+      if (state.bmin != null && t.bpm < state.bmin) return false;
+      if (state.bmax != null && t.bpm > state.bmax) return false;
+      if (state.compat && pick) {
+        if (!compatible(pick.key, t.key) || Math.abs(t.bpm - pick.bpm) > pick.bpm * 0.06) return false;
+      }
+      return true;
+    });
+    const cmp = {
+      pos: (a, b) => a.pos - b.pos,
+      bpm: (a, b) => a.t.bpm - b.t.bpm,
+      key: (a, b) => (camelot(a.t.key)?.[0] ?? 99) - (camelot(b.t.key)?.[0] ?? 99) || a.t.key.localeCompare(b.t.key),
+      title: (a, b) => a.t.title.localeCompare(b.t.title, "fr"),
+    }[state.sort];
+    out.push({ pl, items: items.sort(cmp) });
+  }
+  return out;
+}
+
+function render() {
+  const groups = rows();
+  let html = "", count = 0;
+  for (const { pl, items } of groups) {
+    if (!items.length) continue;
+    if (groups.length > 1) html += `<h2>${esc(pl.path.join(" › "))}</h2>`;
+    for (const { pos, t } of items) {
+      count++;
+      const sub = [t.artist, t.album, t.label].filter(Boolean).join(" · ");
+      html += `<div class="t${state.pick === t.id ? " pick" : ""}" data-id="${t.id}">
+        <div class="n${pos > 99 ? " over" : ""}">${String(pos).padStart(2, "0")}</div>
+        <div><div class="title">${esc(t.title)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ""}</div>
+        <div class="side"><div class="bpm">${t.bpm ? t.bpm.toFixed(t.bpm % 1 ? 1 : 0) : ""}</div>
+          ${t.key ? `<span class="key" style="background:${keyColor(t.key)}">${esc(keyLabel(t.key))}</span>` : ""}
+          <div class="dur">${fmt(t.duration)}</div></div>
+      </div>`;
+    }
+  }
+  $("list").innerHTML = html || `<div class="empty">Aucun morceau</div>`;
+  const pick = state.pick && T[state.pick];
+  $("meta").textContent = `${count} morceau(x) · clé « ${DATA.source} » · générée le ${DATA.generated}` +
+    (pick ? ` · sélection : ${pick.title} (${pick.bpm} BPM, ${keyLabel(pick.key) || "?"})` : "");
+  $("compat").classList.toggle("on", state.compat);
+}
+
+$("tabs").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.pl = +b.dataset.i; tabs(); render(); scrollTo(0, 0);
+};
+$("list").onclick = e => {
+  const r = e.target.closest(".t"); if (!r) return;
+  state.pick = state.pick === +r.dataset.id ? null : +r.dataset.id;
+  if (!state.pick) state.compat = false;
+  render();
+};
+$("q").oninput = e => { state.q = e.target.value; render(); };
+$("sort").onchange = e => { state.sort = e.target.value; render(); };
+$("bmin").oninput = e => { state.bmin = e.target.value === "" ? null : +e.target.value; render(); };
+$("bmax").oninput = e => { state.bmax = e.target.value === "" ? null : +e.target.value; render(); };
+$("compat").onclick = () => {
+  if (!state.pick) { alert("Touche d'abord le morceau en cours pour le sélectionner."); return; }
+  state.compat = !state.compat; render();
+};
+
+if (!DATA.playlists.length) state.pl = -1;
+tabs(); render();
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+pywebview>=5.0
+pyrekordbox==0.4.4
+mutagen>=1.47
+essentia
+numpy
+pytest

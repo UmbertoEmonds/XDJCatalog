@@ -1,0 +1,13 @@
+# Environnement et caches
+.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store
+
+# Données personnelles : catalogue, journal, site généré, identifiant du site Netlify
+data/
+
+# Sorties du premier prototype (contiennent la liste des morceaux)
+catalogue-*.html
+/index.html
+comparaison.json
