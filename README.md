@@ -1,5 +1,7 @@
 # XDJ Catalog
 
+<p align="center"><img src="docs/screenshot.png" width="640" alt="Phone page: track list with XDJ numbers, BPM and Camelot keys, and the compatible-tracks filter"></p>
+
 A Mac app that catalogs everything you can play on a **Pioneer XDJ-R1** — rekordbox USB sticks, burned CDs, store-bought CDs — and publishes it as an offline-capable phone page.
 
 The XDJ-R1 only has a one-line display, and the remotebox tablet app that used to browse it is no longer installable. XDJ Catalog gives you the full list on your phone instead, with **the exact number the XDJ screen shows** for each track (playlist position for USB, track number for CDs), plus BPM and key to prepare your mix.
